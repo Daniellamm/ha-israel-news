@@ -10,12 +10,16 @@ CONF_GROK_MODEL = "grok_model"
 OPT_NEWS_TOPIC = "news_topic"
 OPT_ARTICLE_LENGTH = "article_length"
 OPT_UPDATE_INTERVAL_HOURS = "update_interval_hours"
+OPT_X_HANDLES = "x_handles"           # comma-separated e.g. "Osint613,no_itsmyturn"
+OPT_X_SECTION_LENGTH = "x_section_length"
 
 # Defaults
-DEFAULT_MODEL = "grok-3"
+DEFAULT_MODEL = "grok-4"
 DEFAULT_TOPIC = "Israel"
-DEFAULT_ARTICLE_LENGTH = 500
+DEFAULT_ARTICLE_LENGTH = 700
 DEFAULT_UPDATE_INTERVAL_HOURS = 1
+DEFAULT_X_HANDLES = "Osint613,no_itsmyturn"
+DEFAULT_X_SECTION_LENGTH = 800
 
 # Article length bounds
 ARTICLE_LENGTH_MIN = 550
@@ -29,10 +33,13 @@ UPDATE_INTERVAL_MAX = 24
 # xAI Grok API
 GROK_API_URL = "https://api.x.ai/v1/responses"
 GROK_VALIDATION_PROMPT = "Reply with one word: OK"
+# Live X search (server-side tools) only works on grok-4+ family
+GROK_LIVE_SEARCH_MODEL = "grok-4"
 
 # Coordinator data keys
 DATA_ARTICLE = "article"
 DATA_SOURCES = "sources"
+DATA_X_INTEL = "x_intel"              # raw intel-feed section text
 DATA_LAST_UPDATED = "last_updated"
 DATA_NEXT_FETCH = "next_fetch"
 DATA_STATUS = "status"

@@ -18,6 +18,7 @@ from .const import (
     DATA_SOURCES,
     DATA_STATUS,
     DATA_TOPIC,
+    DATA_X_INTEL,
     DOMAIN,
     NAME,
     OPT_ARTICLE_LENGTH,
@@ -69,6 +70,7 @@ class IsraelNewsSensor(CoordinatorEntity, SensorEntity):
         return {
             "article": self._data.get(DATA_ARTICLE, ""),
             "sources": self._data.get(DATA_SOURCES, []),
+            "x_intel": self._data.get(DATA_X_INTEL, ""),
             "topic": self._data.get(DATA_TOPIC, ""),
             "status": self._data.get(DATA_STATUS, ""),
             "last_updated": self._data.get(DATA_LAST_UPDATED, ""),

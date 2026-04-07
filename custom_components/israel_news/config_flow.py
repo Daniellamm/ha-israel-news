@@ -18,11 +18,15 @@ from .const import (
     DEFAULT_MODEL,
     DEFAULT_TOPIC,
     DEFAULT_UPDATE_INTERVAL_HOURS,
+    DEFAULT_X_HANDLES,
+    DEFAULT_X_SECTION_LENGTH,
     DOMAIN,
     GROK_VALIDATION_PROMPT,
     OPT_ARTICLE_LENGTH,
     OPT_NEWS_TOPIC,
     OPT_UPDATE_INTERVAL_HOURS,
+    OPT_X_HANDLES,
+    OPT_X_SECTION_LENGTH,
     UPDATE_INTERVAL_MAX,
     UPDATE_INTERVAL_MIN,
     ARTICLE_LENGTH_MIN,
@@ -86,6 +90,8 @@ class IsraelNewsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         OPT_NEWS_TOPIC: DEFAULT_TOPIC,
                         OPT_ARTICLE_LENGTH: DEFAULT_ARTICLE_LENGTH,
                         OPT_UPDATE_INTERVAL_HOURS: DEFAULT_UPDATE_INTERVAL_HOURS,
+                        OPT_X_HANDLES: DEFAULT_X_HANDLES,
+                        OPT_X_SECTION_LENGTH: DEFAULT_X_SECTION_LENGTH,
                     },
                 )
 
@@ -120,6 +126,8 @@ class IsraelNewsOptionsFlow(config_entries.OptionsFlow):
             topic = (user_input.get(OPT_NEWS_TOPIC) or DEFAULT_TOPIC).strip()
             length = int(user_input.get(OPT_ARTICLE_LENGTH, DEFAULT_ARTICLE_LENGTH))
             interval = int(user_input.get(OPT_UPDATE_INTERVAL_HOURS, DEFAULT_UPDATE_INTERVAL_HOURS))
+            x_handles = (user_input.get(OPT_X_HANDLES) or "").strip()
+            x_length = int(user_input.get(OPT_X_SECTION_LENGTH, DEFAULT_X_SECTION_LENGTH))
 
             if not topic:
                 errors[OPT_NEWS_TOPIC] = "invalid_topic"
@@ -135,6 +143,8 @@ class IsraelNewsOptionsFlow(config_entries.OptionsFlow):
                         OPT_NEWS_TOPIC: topic,
                         OPT_ARTICLE_LENGTH: length,
                         OPT_UPDATE_INTERVAL_HOURS: interval,
+                        OPT_X_HANDLES: x_handles,
+                        OPT_X_SECTION_LENGTH: x_length,
                     },
                 )
 
@@ -152,6 +162,14 @@ class IsraelNewsOptionsFlow(config_entries.OptionsFlow):
                     OPT_UPDATE_INTERVAL_HOURS,
                     default=int(current.get(OPT_UPDATE_INTERVAL_HOURS, DEFAULT_UPDATE_INTERVAL_HOURS)),
                 ): vol.All(int, vol.Range(min=UPDATE_INTERVAL_MIN, max=UPDATE_INTERVAL_MAX)),
+                vol.Optional(
+                    OPT_X_HANDLES,
+                    default=current.get(OPT_X_HANDLES, DEFAULT_X_HANDLES),
+                ): str,
+                vol.Optional(
+                    OPT_X_SECTION_LENGTH,
+                    default=int(current.get(OPT_X_SECTION_LENGTH, DEFAULT_X_SECTION_LENGTH)),
+                ): vol.All(int, vol.Range(min=100, max=2000)),
             }
         )
 

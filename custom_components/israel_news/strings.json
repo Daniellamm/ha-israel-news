@@ -6,7 +6,7 @@
         "description": "Enter your xAI Grok API key. You can create one at https://console.x.ai/",
         "data": {
           "grok_api_key": "Grok API Key",
-          "grok_model": "Grok Model (e.g. grok-3)"
+          "grok_model": "Grok Model (e.g. grok-4)"
         }
       }
     },
@@ -28,7 +28,9 @@
         "data": {
           "news_topic": "News Topic",
           "article_length": "Article Length (characters)",
-          "update_interval_hours": "Update Interval (hours)"
+          "update_interval_hours": "Update Interval (hours)",
+          "x_handles": "X/Twitter Handles for Intel Feed (comma-separated, e.g. Osint613,no_itsmyturn)",
+          "x_section_length": "Intel Feed Length (characters)"
         }
       }
     },
