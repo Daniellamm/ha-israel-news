@@ -1,0 +1,12 @@
+{
+  "domain": "israel_news",
+  "name": "Israel News",
+  "version": "1.0.0",
+  "documentation": "https://github.com/Daniellamm/ha-israel-news",
+  "issue_tracker": "https://github.com/Daniellamm/ha-israel-news/issues",
+  "requirements": [],
+  "dependencies": [],
+  "codeowners": ["@Daniellamm"],
+  "iot_class": "cloud_polling",
+  "config_flow": true
+}

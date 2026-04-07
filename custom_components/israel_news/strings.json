@@ -1,0 +1,41 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Grok API",
+        "description": "Enter your xAI Grok API key. You can create one at https://console.x.ai/",
+        "data": {
+          "grok_api_key": "Grok API Key",
+          "grok_model": "Grok Model (e.g. grok-3)"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid API key — please check your Grok credentials.",
+      "no_credits": "Your xAI account has no credits. Purchase credits at https://console.x.ai/",
+      "cannot_connect": "Unable to reach the Grok API. Check your network connection.",
+      "unknown": "An unexpected error occurred. See the logs for details."
+    },
+    "abort": {
+      "already_configured": "Israel News is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Israel News Settings",
+        "description": "Adjust the news topic, article length, and how often news is fetched.",
+        "data": {
+          "news_topic": "News Topic",
+          "article_length": "Article Length (characters)",
+          "update_interval_hours": "Update Interval (hours)"
+        }
+      }
+    },
+    "error": {
+      "invalid_topic": "Topic cannot be empty.",
+      "invalid_length": "Article length must be between 100 and 2000 characters.",
+      "invalid_interval": "Update interval must be between 1 and 24 hours."
+    }
+  }
+}

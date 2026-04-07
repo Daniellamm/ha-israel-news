@@ -1,0 +1,8 @@
+{
+  "name": "Israel News",
+  "domains": ["sensor"],
+  "documentation": "https://github.com/Daniellamm/ha-israel-news",
+  "iot_class": "cloud_polling",
+  "render_readme": true,
+  "homeassistant": "2024.1.0"
+}
