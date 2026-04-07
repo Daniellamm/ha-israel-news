@@ -1,0 +1,12 @@
+type: markdown
+content: >
+  ## 🇮🇱 Israel News
+
+  {% set s = state_attr('sensor.israel_news_news_article', 'status') %}
+  {% if s == 'processing' %}
+  *⏳ Fetching latest news...*
+  {% elif s == 'error' %}
+  ⚠️ **Fetch failed** — {{ state_attr('sensor.israel_news_news_article', 'last_error') }}
+  {% else %}
+  {{ state_attr('sensor.israel_news_news_article', 'article') }}
+  {% endif %}
