@@ -168,11 +168,15 @@ def build_news_only_prompt(topic: str, length: int) -> str:
     )
 
 
+def strip_section_headers(text: str) -> str:
+    return re.sub(r"^===\s*SECTION\s+\d+.*?===\s*$", "", text, flags=re.MULTILINE).strip()
+
+
 def split_combined_response(text: str) -> tuple[str, str]:
     if _INTEL_DELIMITER in text:
         news, intel = text.split(_INTEL_DELIMITER, 1)
-        return news.strip(), intel.strip()
-    return text.strip(), ""
+        return strip_section_headers(news), strip_section_headers(intel)
+    return strip_section_headers(text), ""
 
 
 def extract_sources(article: str) -> list[str]:

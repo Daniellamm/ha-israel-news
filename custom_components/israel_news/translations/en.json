@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Connect to Grok API",
-        "description": "Enter your xAI Grok API key. You can create one at https://console.x.ai/",
+        "description": "Enter your xAI Grok API key. You can create one at the xAI console.",
         "data": {
           "grok_api_key": "Grok API Key",
           "grok_model": "Grok Model (e.g. grok-4)"
@@ -12,7 +12,7 @@
     },
     "error": {
       "invalid_auth": "Invalid API key — please check your Grok credentials.",
-      "no_credits": "Your xAI account has no credits. Purchase credits at https://console.x.ai/",
+      "no_credits": "Your xAI account has no credits. Purchase credits at the xAI console.",
       "cannot_connect": "Unable to reach the Grok API. Check your network connection.",
       "unknown": "An unexpected error occurred. See the logs for details."
     },

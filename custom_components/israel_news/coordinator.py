@@ -185,12 +185,17 @@ def _parse_handles(raw: str) -> list[str]:
     return [h.strip().lstrip("@") for h in raw.split(",") if h.strip()]
 
 
+def _strip_section_headers(text: str) -> str:
+    """Remove === SECTION ... === header lines from the response."""
+    return re.sub(r"^===\s*SECTION\s+\d+.*?===\s*$", "", text, flags=re.MULTILINE).strip()
+
+
 def _split_combined_response(text: str) -> tuple[str, str]:
     """Split a combined response into (news_text, x_intel_text)."""
     if _INTEL_DELIMITER in text:
         news, intel = text.split(_INTEL_DELIMITER, 1)
-        return news.strip(), intel.strip()
-    return text.strip(), ""
+        return _strip_section_headers(news), _strip_section_headers(intel)
+    return _strip_section_headers(text), ""
 
 
 def _extract_sources(article: str) -> list[str]:
