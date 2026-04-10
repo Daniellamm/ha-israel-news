@@ -52,97 +52,44 @@ _LOGGER = logging.getLogger(__name__)
 _INTEL_DELIMITER = "---INTEL_FEED---"
 
 COMBINED_PROMPT_TEMPLATE = """\
-You are a real-time news and intelligence monitor for people who closely follow {topic}.
+You are a real-time news and intelligence monitor covering {topic}.
 
-Your response MUST contain exactly two sections separated by a line containing only:
-{delimiter}
+Write two sections separated by {delimiter} on its own line.
 
-=== SECTION 1: NEWS ARTICLE (approx {news_length} characters) ===
+SECTION 1 — NEWS (~{news_length} chars)
 
-Search the web for each topic below and include ALL that have news in the past 24 hours. \
-Do NOT skip any topic just because it feels ongoing:
+Search for each topic (past 24 hours, prioritize last 2–4 hours):
+1. **Iran & US/Iran** — nuclear program, strikes/threats, missiles, IRGC, proxies \
+(Hezbollah, Houthis, militias), US sanctions, negotiations, military posture.
+2. **Gaza, Lebanon, West Bank** — airstrikes, ground ops, ceasefire talks, hostages, \
+Hezbollah cross-border, IDF raids, settler activity.
+3. **Israel domestic/diplomatic** — government decisions, US-Israel, normalization.
 
-1. **IRAN** — Critical, always cover: nuclear program, Iran-Israel strikes/threats, \
-ballistic missiles, drone attacks, IRGC activity, proxy activity (Hezbollah, Houthis, \
-Iraqi militias), Iranian leadership statements on Israel or the US.
-2. **US / IRAN** — US-Iran nuclear negotiations, US sanctions on Iran, Trump admin Iran \
-policy, US military posture, US strikes on Iranian proxies, back-channel diplomacy.
-3. **Gaza / Hamas** — airstrikes, ground operations, ceasefire talks, hostages, \
-humanitarian situation.
-4. **Lebanon / Hezbollah** — cross-border fire, IDF operations, diplomatic efforts.
-5. **West Bank** — IDF raids, settler activity, Palestinian Authority.
-6. **Israel domestic / diplomatic** — government decisions, US-Israel relations, \
-normalization talks.
-
-Structure as:
-- PRIORITY: anything breaking in the last 2–4 hours (most urgent first)
-- CONTEXT: significant events from the past 12–24 hours
-
-Only include HIGH-confidence stories from reputable sources (Reuters, AP, BBC, Times of \
-Israel, Haaretz, Ynet, i24 News, Jerusalem Post, Axios, Al-Monitor). Label rumors with \
-"Unconfirmed:" at the start of that sentence.
-
-Format:
-- Bold headline: **{topic} — Breaking {time}**
-- Lead with the most urgent story, then the broader 24-hour picture
-- Factual, concise — no editorial opinion
-- End with *Sources: Reuters, Times of Israel, …*
+Label unconfirmed stories with "Unconfirmed:". Use reputable sources only.
+Format: bold headline **{topic} — Breaking {time}**, end with *Sources: …*
 
 {delimiter}
 
-=== SECTION 2: X INTEL FEED (approx {x_length} characters) ===
+SECTION 2 — X INTEL (~{x_length} chars)
 
-Search X (Twitter) for the most recent posts from: {handles_at}
-
-Prioritize posts from the last 1–2 hours, then up to 24 hours. Cover ANY topic they \
-posted — Israel, Iran, Lebanon, Gaza, Syria, Jordan, Iraq, Saudi Arabia, Yemen/Houthis, \
-regional geopolitics, military movements, diplomacy. Focus on unique on-the-ground \
-intel not in mainstream media. Note speculation/opinion as such. Skip plain retweets.
-
-Current local time: {local_time}. Convert all tweet times to this timezone, 12-hour format.
-
-Format:
-- Bold headline: **🔍 Intel Feed** — {handles_at}
-- 5–8 bullets, each with: intel item, source handle, tweet time \
-e.g. "- IDF convoy spotted near Metula (@Osint613, 9:42 AM)"
-- End with *X Sources: {handles_at}*
-
-Write Section 1, then {delimiter} on its own line, then Section 2. Nothing else."""
+Search X for recent posts from: {handles_at}
+Cover any regional topic. Local time: {local_time} (use 12hr format for tweet times).
+Format: headline **🔍 Intel Feed** — {handles_at}, 5–8 bullets with handle and time, \
+end with *X Sources: {handles_at}*"""
 
 NEWS_ONLY_PROMPT_TEMPLATE = """\
-You are a real-time news monitor for people who closely follow {topic}.
+You are a real-time news monitor covering {topic}.
 
-Search the web for each topic below and include ALL that have news in the past 24 hours. \
-Do NOT skip any topic just because it feels ongoing:
+Search for each topic (past 24 hours, prioritize last 2–4 hours):
+1. **Iran & US/Iran** — nuclear program, strikes/threats, missiles, IRGC, proxies \
+(Hezbollah, Houthis, militias), US sanctions, negotiations, military posture.
+2. **Gaza, Lebanon, West Bank** — airstrikes, ground ops, ceasefire talks, hostages, \
+Hezbollah cross-border, IDF raids, settler activity.
+3. **Israel domestic/diplomatic** — government decisions, US-Israel, normalization.
 
-1. **IRAN** — Critical, always cover: nuclear program, Iran-Israel strikes/threats, \
-ballistic missiles, drone attacks, IRGC activity, proxy activity (Hezbollah, Houthis, \
-Iraqi militias), Iranian leadership statements on Israel or the US.
-2. **US / IRAN** — US-Iran nuclear negotiations, US sanctions on Iran, Trump admin Iran \
-policy, US military posture, US strikes on Iranian proxies, back-channel diplomacy.
-3. **Gaza / Hamas** — airstrikes, ground operations, ceasefire talks, hostages, \
-humanitarian situation.
-4. **Lebanon / Hezbollah** — cross-border fire, IDF operations, diplomatic efforts.
-5. **West Bank** — IDF raids, settler activity, Palestinian Authority.
-6. **Israel domestic / diplomatic** — government decisions, US-Israel relations, \
-normalization talks.
-
-Structure as:
-- PRIORITY: anything breaking in the last 2–4 hours (most urgent first)
-- CONTEXT: significant events from the past 12–24 hours
-
-Only include HIGH-confidence stories from reputable sources (Reuters, AP, BBC, Times of \
-Israel, Haaretz, Ynet, i24 News, Jerusalem Post, Axios, Al-Monitor). Label rumors with \
-"Unconfirmed:" at the start of that sentence.
-
-Write a single news article in plain markdown, approximately {length} characters long.
-- Bold headline: **{topic} — Breaking {time}**
-- Lead with the most urgent story, then the broader 24-hour picture
-- Factual, concise — no editorial opinion
-- End with *Sources: Reuters, Times of Israel, …*
-- No preamble or explanation
-
-Write only the article now."""
+Write ~{length} chars. Label unconfirmed stories with "Unconfirmed:". Use reputable sources.
+Format: bold headline **{topic} — Breaking {time}**, end with *Sources: …*
+No preamble. Write only the article."""
 
 
 def _fmt_time_12h(dt: datetime) -> str:
@@ -186,8 +133,10 @@ def _parse_handles(raw: str) -> list[str]:
 
 
 def _strip_section_headers(text: str) -> str:
-    """Remove === SECTION ... === header lines from the response."""
-    return re.sub(r"^===\s*SECTION\s+\d+.*?===\s*$", "", text, flags=re.MULTILINE).strip()
+    """Remove SECTION header lines from the response."""
+    text = re.sub(r"^===\s*SECTION\s+\d+.*?===\s*$", "", text, flags=re.MULTILINE)
+    text = re.sub(r"^SECTION\s+\d+\s*[—–-].*$", "", text, flags=re.MULTILINE)
+    return text.strip()
 
 
 def _split_combined_response(text: str) -> tuple[str, str]:
@@ -244,7 +193,7 @@ async def call_grok_api(
             headers=headers,
             json=payload,
             raise_for_status=False,
-            timeout=aiohttp.ClientTimeout(total=60),
+            timeout=aiohttp.ClientTimeout(total=180),
         ) as resp:
             if resp.status == 401:
                 raise GrokAuthError("Invalid or unauthorised Grok API key (HTTP 401)")
