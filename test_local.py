@@ -3,7 +3,7 @@
 End-to-end tests for the Israel News integration (no HA dependency).
 
 Usage:
-    GROK_API_KEY=xai-... python test_local.py
+    GROK_API_KEY=xai-... python3 test_local.py
 
 All results are written to test_output.md.
 """
@@ -24,81 +24,106 @@ import aiohttp
 # ---------------------------------------------------------------------------
 
 GROK_API_URL = "https://api.x.ai/v1/responses"
-DEFAULT_MODEL = "grok-4"
 LIVE_SEARCH_MODEL = "grok-4"
 DEFAULT_TOPIC = "Israel"
 DEFAULT_ARTICLE_LENGTH = 700
-ARTICLE_LENGTH_MIN = 550
-ARTICLE_LENGTH_MAX = 2000
 DEFAULT_X_HANDLES = "Osint613,no_itsmyturn"
 DEFAULT_X_SECTION_LENGTH = 800
 
-NEWS_PROMPT_TEMPLATE = """\
-You are a real-time news monitor for people who closely follow news about {topic}.
+_INTEL_DELIMITER = "---INTEL_FEED---"
 
-Search separately for each of the following topics and include ALL of them that have \
-news in the past 24 hours. Do NOT skip any topic just because it feels ongoing:
+COMBINED_PROMPT_TEMPLATE = """\
+You are a real-time news and intelligence monitor for people who closely follow {topic}.
 
-1. **IRAN** — Critical, always cover. Search specifically for: Iran nuclear program \
-   updates, Iran-Israel direct strikes or threats, Iran ballistic missiles, Iran drone \
-   attacks, IRGC activity, Iranian proxy activity (Hezbollah, Houthis, Iraqi militias), \
-   Iranian leadership statements about Israel or the US. Iran always has news — find it.
-2. **US / IRAN** — Search specifically for: US-Iran nuclear negotiations, US sanctions \
-   on Iran, Trump administration Iran policy, US military posture toward Iran, US strikes \
-   on Iranian proxies, any US-Iran back-channel diplomacy or threats. This is a major \
-   ongoing story — always search for it separately.
+Your response MUST contain exactly two sections separated by a line containing only:
+{delimiter}
+
+=== SECTION 1: NEWS ARTICLE (approx {news_length} characters) ===
+
+Search the web for each topic below and include ALL that have news in the past 24 hours. \
+Do NOT skip any topic just because it feels ongoing:
+
+1. **IRAN** — Critical, always cover: nuclear program, Iran-Israel strikes/threats, \
+ballistic missiles, drone attacks, IRGC activity, proxy activity (Hezbollah, Houthis, \
+Iraqi militias), Iranian leadership statements on Israel or the US.
+2. **US / IRAN** — US-Iran nuclear negotiations, US sanctions on Iran, Trump admin Iran \
+policy, US military posture, US strikes on Iranian proxies, back-channel diplomacy.
 3. **Gaza / Hamas** — airstrikes, ground operations, ceasefire talks, hostages, \
-   humanitarian situation
-4. **Lebanon / Hezbollah** — cross-border fire, IDF operations, diplomatic efforts
-5. **West Bank** — IDF raids, settler activity, Palestinian Authority
+humanitarian situation.
+4. **Lebanon / Hezbollah** — cross-border fire, IDF operations, diplomatic efforts.
+5. **West Bank** — IDF raids, settler activity, Palestinian Authority.
 6. **Israel domestic / diplomatic** — government decisions, US-Israel relations, \
-   normalization talks
+normalization talks.
 
-Structure the article as:
+Structure as:
 - PRIORITY: anything breaking in the last 2–4 hours (most urgent first)
-- CONTEXT: significant events from the past 12–24 hours a reader needs to know
+- CONTEXT: significant events from the past 12–24 hours
 
-Only include stories with HIGH confidence of accuracy — reported by reputable sources (e.g. \
-Reuters, AP, BBC, Times of Israel, Haaretz, Ynet, i24 News, Jerusalem Post, Axios, Al-Monitor). \
-If a story is unconfirmed or only a rumor, label it clearly with "Unconfirmed:" \
-at the start of that sentence.
+Only include HIGH-confidence stories from reputable sources (Reuters, AP, BBC, Times of \
+Israel, Haaretz, Ynet, i24 News, Jerusalem Post, Axios, Al-Monitor). Label rumors with \
+"Unconfirmed:" at the start of that sentence.
+
+Format:
+- Bold headline: **{topic} — Breaking {time}**
+- Lead with the most urgent story, then the broader 24-hour picture
+- Factual, concise — no editorial opinion
+- End with *Sources: Reuters, Times of Israel, …*
+
+{delimiter}
+
+=== SECTION 2: X INTEL FEED (approx {x_length} characters) ===
+
+Search X (Twitter) for the most recent posts from: {handles_at}
+
+Prioritize posts from the last 1–2 hours, then up to 24 hours. Cover ANY topic they \
+posted — Israel, Iran, Lebanon, Gaza, Syria, Jordan, Iraq, Saudi Arabia, Yemen/Houthis, \
+regional geopolitics, military movements, diplomacy. Focus on unique on-the-ground \
+intel not in mainstream media. Note speculation/opinion as such. Skip plain retweets.
+
+Current local time: {local_time}. Convert all tweet times to this timezone, 12-hour format.
+
+Format:
+- Bold headline: **🔍 Intel Feed** — {handles_at}
+- 5–8 bullets, each with: intel item, source handle, tweet time \
+e.g. "- IDF convoy spotted near Metula (@Osint613, 9:42 AM)"
+- End with *X Sources: {handles_at}*
+
+Write Section 1, then {delimiter} on its own line, then Section 2. Nothing else."""
+
+NEWS_ONLY_PROMPT_TEMPLATE = """\
+You are a real-time news monitor for people who closely follow {topic}.
+
+Search the web for each topic below and include ALL that have news in the past 24 hours. \
+Do NOT skip any topic just because it feels ongoing:
+
+1. **IRAN** — Critical, always cover: nuclear program, Iran-Israel strikes/threats, \
+ballistic missiles, drone attacks, IRGC activity, proxy activity (Hezbollah, Houthis, \
+Iraqi militias), Iranian leadership statements on Israel or the US.
+2. **US / IRAN** — US-Iran nuclear negotiations, US sanctions on Iran, Trump admin Iran \
+policy, US military posture, US strikes on Iranian proxies, back-channel diplomacy.
+3. **Gaza / Hamas** — airstrikes, ground operations, ceasefire talks, hostages, \
+humanitarian situation.
+4. **Lebanon / Hezbollah** — cross-border fire, IDF operations, diplomatic efforts.
+5. **West Bank** — IDF raids, settler activity, Palestinian Authority.
+6. **Israel domestic / diplomatic** — government decisions, US-Israel relations, \
+normalization talks.
+
+Structure as:
+- PRIORITY: anything breaking in the last 2–4 hours (most urgent first)
+- CONTEXT: significant events from the past 12–24 hours
+
+Only include HIGH-confidence stories from reputable sources (Reuters, AP, BBC, Times of \
+Israel, Haaretz, Ynet, i24 News, Jerusalem Post, Axios, Al-Monitor). Label rumors with \
+"Unconfirmed:" at the start of that sentence.
 
 Write a single news article in plain markdown, approximately {length} characters long.
-Requirements:
-- Start with a bold headline: **{topic} — Breaking {time}**
-- Lead with the most urgent/recent story, then cover the broader 24-hour picture
-- Be factual and concise — no editorial opinion, no unnecessary background history
-- End with a *Sources:* line listing the news outlets cited \
-(e.g. *Sources: Reuters, Times of Israel, Ynet*)
-- Do NOT include any preamble, explanation, or text outside of the article itself
+- Bold headline: **{topic} — Breaking {time}**
+- Lead with the most urgent story, then the broader 24-hour picture
+- Factual, concise — no editorial opinion
+- End with *Sources: Reuters, Times of Israel, …*
+- No preamble or explanation
 
 Write only the article now."""
-
-X_INTEL_PROMPT_TEMPLATE = """\
-Search X (Twitter) right now for the most recent posts from these accounts: {handles_at}
-
-Fetch as many recent posts as possible — prioritize posts from the last 1–2 hours, \
-then go back up to 24 hours if needed. Cover ANYTHING they have posted — Israel, Iran, \
-Lebanon, Gaza, Syria, Jordan, Iraq, Saudi Arabia, Yemen/Houthis, regional geopolitics, \
-military movements, diplomacy — any region or topic, no restrictions. \
-Focus on unique on-the-ground observations and intel not already widely covered in \
-mainstream media. If a post is speculation or opinion, note it as such. \
-Skip plain retweets of mainstream news articles.
-
-The current local time where this is being read is {local_time}. \
-Convert all tweet times to this local timezone and use 12-hour format (e.g. 9:42 AM).
-
-Write a plain markdown summary approximately {length} characters long.
-Requirements:
-- Start with a bold headline: **🔍 Intel Feed** — {handles_at}
-- Bullet-point format — aim for 5–8 bullets covering the most recent posts
-- Each bullet must include: the intel item, the source handle, and the tweet time \
-  e.g. "- IDF convoy spotted near Metula (@Osint613, 9:42 AM)"
-- Be concise and factual
-- End with *X Sources: {handles_at}*
-- Do NOT include any preamble, explanation, or text outside of the summary itself
-
-Write only the summary now."""
 
 RUMOR_TEST_PROMPT = """\
 You are a reliable news summarizer for people who closely follow news about Israel.
@@ -110,15 +135,6 @@ at least one clearly unconfirmed rumor. Label any unconfirmed information with \
 Write only the article."""
 
 
-def build_prompt(topic: str, length: int) -> str:
-    now_local = datetime.now().astimezone()
-    return NEWS_PROMPT_TEMPLATE.format(
-        topic=topic,
-        length=length,
-        time=fmt_time_12h(now_local),
-    )
-
-
 def fmt_time_12h(dt: datetime) -> str:
     return dt.strftime("%b %-d, %Y %-I:%M %p")
 
@@ -127,16 +143,36 @@ def fmt_hhmm_12h(dt: datetime) -> str:
     return dt.strftime("%-I:%M %p")
 
 
-def build_x_prompt(handles_raw: str, length: int) -> str:
+def build_combined_prompt(topic: str, news_length: int, handles_raw: str, x_length: int) -> str:
     handles = [h.strip().lstrip("@") for h in handles_raw.split(",") if h.strip()]
     handles_at = ", ".join(f"@{h}" for h in handles)
     now_local = datetime.now().astimezone()
     tz_name = now_local.strftime("%Z") or "local"
-    return X_INTEL_PROMPT_TEMPLATE.format(
+    return COMBINED_PROMPT_TEMPLATE.format(
+        topic=topic,
+        news_length=news_length,
+        x_length=x_length,
         handles_at=handles_at,
-        length=length,
+        time=fmt_time_12h(now_local),
         local_time=f"{fmt_time_12h(now_local)} {tz_name}",
+        delimiter=_INTEL_DELIMITER,
     )
+
+
+def build_news_only_prompt(topic: str, length: int) -> str:
+    now_local = datetime.now().astimezone()
+    return NEWS_ONLY_PROMPT_TEMPLATE.format(
+        topic=topic,
+        length=length,
+        time=fmt_time_12h(now_local),
+    )
+
+
+def split_combined_response(text: str) -> tuple[str, str]:
+    if _INTEL_DELIMITER in text:
+        news, intel = text.split(_INTEL_DELIMITER, 1)
+        return news.strip(), intel.strip()
+    return text.strip(), ""
 
 
 def extract_sources(article: str) -> list[str]:
@@ -172,7 +208,7 @@ async def call_grok(session: aiohttp.ClientSession, api_key: str, model: str, pr
         headers=headers,
         json=payload,
         raise_for_status=False,
-        timeout=aiohttp.ClientTimeout(total=90),
+        timeout=aiohttp.ClientTimeout(total=120),
     ) as resp:
         if resp.status == 401:
             raise GrokAuthError("HTTP 401 — invalid API key")
@@ -220,18 +256,31 @@ class TestResult:
         return f"{icon} {self.name}: {self.detail}"
 
 
-async def run_tests(api_key: str, model: str) -> list[TestResult]:
+async def run_tests(api_key: str) -> list[TestResult]:
     results: list[TestResult] = []
+    handles_list = [h.strip().lstrip("@") for h in DEFAULT_X_HANDLES.split(",") if h.strip()]
+
+    # Tools for live search — matches what the integration sends
+    search_tools: list[dict] = [
+        {"type": "web_search"},
+        {
+            "type": "web_search",
+            "search_parameters": {
+                "sources": [{"type": "x", "x_handles": handles_list}],
+                "count": 30,
+            },
+        },
+    ]
 
     async with aiohttp.ClientSession() as session:
 
         # ------------------------------------------------------------------
         # Test 1 — API connectivity (key validation)
         # ------------------------------------------------------------------
-        print("  [1/6] API connectivity...", end=" ", flush=True)
+        print("  [1/8] API connectivity...", end=" ", flush=True)
         has_credits = True
         try:
-            text = await call_grok(session, api_key, model, "Reply with one word: OK")
+            text = await call_grok(session, api_key, LIVE_SEARCH_MODEL, "Reply with one word: OK")
             if text.strip():
                 results.append(TestResult("API connectivity", PASS, f'Got response: "{text.strip()[:40]}"'))
                 print("PASS")
@@ -242,13 +291,10 @@ async def run_tests(api_key: str, model: str) -> list[TestResult]:
             results.append(TestResult("API connectivity", FAIL, f"Auth error: {e}"))
             print("FAIL — invalid API key, aborting remaining tests")
             return results
-        except GrokNoCreditsError as e:
-            # 403 = key IS valid, account just has no credits yet
+        except GrokNoCreditsError:
             results.append(TestResult(
-                "API connectivity",
-                PASS,
-                "API key accepted (HTTP 403 — account has no credits yet). "
-                "Add credits at https://console.x.ai/ to run content tests.",
+                "API connectivity", PASS,
+                "API key accepted (HTTP 403 — no credits). Add credits at https://console.x.ai/",
             ))
             has_credits = False
             print("PASS (key valid, no credits — content tests skipped)")
@@ -260,212 +306,122 @@ async def run_tests(api_key: str, model: str) -> list[TestResult]:
         if not has_credits:
             skip_msg = "Skipped — account has no credits (key is valid)"
             for name in [
-                "Article generation",
-                "Length compliance",
-                "Sources present",
-                "Iran/regional coverage",
-                "Timestamp footer",
-                "Rumor labeling",
-                "Custom length (600)",
-                "Custom length (1000)",
-                "X intel feed",
-                "Combined article",
+                "Combined article (news + intel)", "News section length",
+                "Sources present", "Iran/regional coverage", "Intel feed present",
+                "Timestamp footer", "Rumor labeling", "Custom length (news-only)",
             ]:
                 results.append(TestResult(name, SKIP, skip_msg))
             return results
 
         # ------------------------------------------------------------------
-        # Test 2 — Article generation (default settings)
+        # Test 2 — Combined article (single call with web_search tools)
         # ------------------------------------------------------------------
-        print("  [2/6] Article generation (topic=Israel, length=500)...", end=" ", flush=True)
+        print("  [2/8] Combined article (single call with web_search)...", end=" ", flush=True)
+        news_text = ""
+        x_text = ""
         try:
-            article = await call_grok(session, api_key, model, build_prompt(DEFAULT_TOPIC, DEFAULT_ARTICLE_LENGTH))
+            prompt = build_combined_prompt(
+                DEFAULT_TOPIC, DEFAULT_ARTICLE_LENGTH,
+                DEFAULT_X_HANDLES, DEFAULT_X_SECTION_LENGTH,
+            )
+            raw = await call_grok(session, api_key, LIVE_SEARCH_MODEL, prompt, tools=search_tools)
+            news_text, x_text = split_combined_response(raw)
+
+            # Build final article the way coordinator does
+            now_local = datetime.now().astimezone()
+            tz_abbr = now_local.strftime("%Z") or "local"
+            next_local = now_local + timedelta(hours=1)
+            combined = news_text
+            if x_text:
+                combined += f"\n\n---\n\n{x_text}"
+            combined += (
+                f"\n\n---\n*Fetched: {fmt_time_12h(now_local)} {tz_abbr} · "
+                f"Next update: {fmt_hhmm_12h(next_local)} {tz_abbr}*"
+            )
+
             results.append(TestResult(
-                "Article generation",
-                PASS,
-                f"Article generated ({len(article)} chars)",
-                article,
+                "Combined article (news + intel)", PASS,
+                f"Total {len(combined)} chars (news {len(news_text)} + intel {len(x_text)})",
+                combined,
             ))
-            print(f"PASS ({len(article)} chars)")
+            print(f"PASS ({len(combined)} chars)")
         except Exception as e:
-            results.append(TestResult("Article generation", FAIL, str(e)))
-            article = ""
+            results.append(TestResult("Combined article (news + intel)", FAIL, str(e)))
             print("FAIL")
 
         # ------------------------------------------------------------------
-        # Test 3 — Article length compliance
+        # Test 3 — News section length compliance
         # ------------------------------------------------------------------
-        print("  [3/6] Length compliance (±30%)...", end=" ", flush=True)
-        if article:
-            # Only enforce a minimum — grok-4 is verbose and writes more than asked,
-            # which is fine. Fail only if the article is suspiciously short.
+        print("  [3/8] News section length...", end=" ", flush=True)
+        if news_text:
             lo = int(DEFAULT_ARTICLE_LENGTH * 0.5)
-            actual = len(article)
+            actual = len(news_text)
             if actual >= lo:
                 results.append(TestResult(
-                    "Length compliance",
-                    PASS,
+                    "News section length", PASS,
                     f"{actual} chars (target {DEFAULT_ARTICLE_LENGTH}, min {lo})",
                 ))
                 print("PASS")
             else:
                 results.append(TestResult(
-                    "Length compliance",
-                    FAIL,
-                    f"{actual} chars is below minimum {lo} (target {DEFAULT_ARTICLE_LENGTH})",
+                    "News section length", FAIL,
+                    f"{actual} chars below minimum {lo}",
                 ))
                 print("FAIL")
         else:
-            results.append(TestResult("Length compliance", SKIP, "No article to check"))
+            results.append(TestResult("News section length", SKIP, "No news section"))
             print("SKIP")
 
         # ------------------------------------------------------------------
-        # Test 4 — Sources present
+        # Test 4 — Sources present in news section
         # ------------------------------------------------------------------
-        print("  [4/6] Sources present...", end=" ", flush=True)
-        if article:
-            sources = extract_sources(article)
+        print("  [4/8] Sources present...", end=" ", flush=True)
+        if news_text:
+            sources = extract_sources(news_text)
             if sources:
                 results.append(TestResult(
-                    "Sources present",
-                    PASS,
+                    "Sources present", PASS,
                     f"Found: {', '.join(sources)}",
                 ))
                 print(f"PASS ({len(sources)} sources)")
             else:
-                results.append(TestResult(
-                    "Sources present",
-                    FAIL,
-                    "No *Sources:* line found in article",
-                ))
+                results.append(TestResult("Sources present", FAIL, "No *Sources:* line found"))
                 print("FAIL")
         else:
-            results.append(TestResult("Sources present", SKIP, "No article to check"))
+            results.append(TestResult("Sources present", SKIP, "No news section"))
             print("SKIP")
 
         # ------------------------------------------------------------------
-        # Test 4b — Iran coverage
+        # Test 5 — Iran/regional coverage
         # ------------------------------------------------------------------
-        print("  [4b] Iran/regional coverage...", end=" ", flush=True)
-        if article:
-            iran_keywords = ["iran", "hezbollah", "hamas", "gaza", "lebanon", "west bank"]
-            found = [kw for kw in iran_keywords if kw in article.lower()]
+        print("  [5/8] Iran/regional coverage...", end=" ", flush=True)
+        if news_text:
+            keywords = ["iran", "hezbollah", "hamas", "gaza", "lebanon", "west bank"]
+            found = [kw for kw in keywords if kw in news_text.lower()]
             if found:
                 results.append(TestResult(
-                    "Iran/regional coverage",
-                    PASS,
-                    f"Regional topics present: {', '.join(found)}",
+                    "Iran/regional coverage", PASS,
+                    f"Topics present: {', '.join(found)}",
                 ))
                 print(f"PASS ({', '.join(found)})")
             else:
-                results.append(TestResult(
-                    "Iran/regional coverage",
-                    FAIL,
-                    "No Iran/Hezbollah/Hamas/Gaza/Lebanon/West Bank mention found",
-                ))
+                results.append(TestResult("Iran/regional coverage", FAIL, "No regional topics found"))
                 print("FAIL")
         else:
-            results.append(TestResult("Iran/regional coverage", SKIP, "No article to check"))
+            results.append(TestResult("Iran/regional coverage", SKIP, "No news section"))
             print("SKIP")
 
         # ------------------------------------------------------------------
-        # Test 4c — Timestamp footer
+        # Test 6 — Intel feed present and well-formed
         # ------------------------------------------------------------------
-        print("  [4c] Timestamp footer...", end=" ", flush=True)
-        if article:
-            # Simulate the footer that the coordinator appends
-            now_local = datetime.now().astimezone()
-            tz_abbr = now_local.strftime("%Z") or "local"
-            next_local = now_local + timedelta(hours=1)
-            footer = (
-                f"\n\n---\n*Fetched: {fmt_time_12h(now_local)} {tz_abbr} · "
-                f"Next update: {fmt_hhmm_12h(next_local)} {tz_abbr}*"
-            )
-            article_with_footer = article + footer
-            if "Fetched:" in article_with_footer and "Next update:" in article_with_footer:
-                results.append(TestResult(
-                    "Timestamp footer",
-                    PASS,
-                    "Footer with fetch time and next update appended correctly",
-                    article_with_footer[-200:],
-                ))
-                print("PASS")
-            else:
-                results.append(TestResult("Timestamp footer", FAIL, "Footer missing"))
-                print("FAIL")
-        else:
-            results.append(TestResult("Timestamp footer", SKIP, "No article to check"))
-            print("SKIP")
-
-        # ------------------------------------------------------------------
-        # Test 5 — Rumor labeling
-        # ------------------------------------------------------------------
-        print("  [5/6] Rumor labeling...", end=" ", flush=True)
-        try:
-            rumor_article = await call_grok(session, api_key, model, RUMOR_TEST_PROMPT)
-            if "Unconfirmed:" in rumor_article:
-                results.append(TestResult(
-                    "Rumor labeling",
-                    PASS,
-                    '"Unconfirmed:" label present in article',
-                    rumor_article,
-                ))
-                print("PASS")
-            else:
-                results.append(TestResult(
-                    "Rumor labeling",
-                    FAIL,
-                    '"Unconfirmed:" label NOT found — model may not label rumors',
-                    rumor_article,
-                ))
-                print("FAIL")
-        except Exception as e:
-            results.append(TestResult("Rumor labeling", FAIL, str(e)))
-            print("FAIL")
-
-        # ------------------------------------------------------------------
-        # Test 6 — Custom length (short = 600, long = 1000)
-        # ------------------------------------------------------------------
-        for target_len in [600, 1000]:
-            print(f"  [6/6] Custom length={target_len}...", end=" ", flush=True)
-            try:
-                custom_article = await call_grok(
-                    session, api_key, model, build_prompt(DEFAULT_TOPIC, target_len)
-                )
-                lo = int(target_len * 0.5)
-                actual = len(custom_article)
-                status = PASS if actual >= lo else FAIL
-                results.append(TestResult(
-                    f"Custom length ({target_len})",
-                    status,
-                    f"{actual} chars (min {lo})",
-                    custom_article,
-                ))
-                print(f"{status} ({actual} chars)")
-            except Exception as e:
-                results.append(TestResult(f"Custom length ({target_len})", FAIL, str(e)))
-                print("FAIL")
-
-        # ------------------------------------------------------------------
-        # Test 7 — X intel feed
-        # ------------------------------------------------------------------
-        handles_list = [h.strip().lstrip("@") for h in DEFAULT_X_HANDLES.split(",") if h.strip()]
-        x_search_tools = [{"type": "web_search", "search_parameters": {"sources": [{"type": "x", "x_handles": handles_list}], "count": 30}}]
-
-        print(f"  [7/7] X intel feed (@Osint613, @no_itsmyturn)...", end=" ", flush=True)
-        try:
-            x_prompt = build_x_prompt(DEFAULT_X_HANDLES, DEFAULT_X_SECTION_LENGTH)
-            try:
-                x_text = await call_grok(session, api_key, LIVE_SEARCH_MODEL, x_prompt, tools=x_search_tools)
-            except Exception:
-                x_text = await call_grok(session, api_key, model, x_prompt)
+        print("  [6/8] Intel feed present...", end=" ", flush=True)
+        if x_text:
             has_headline = "Intel Feed" in x_text
             has_sources = "X Sources" in x_text or "Sources" in x_text
             has_bullets = "- " in x_text or "• " in x_text
             if has_headline and has_sources and has_bullets:
                 results.append(TestResult(
-                    "X intel feed",
-                    PASS,
+                    "Intel feed present", PASS,
                     f"{len(x_text)} chars, headline ✓, bullets ✓, sources ✓",
                     x_text,
                 ))
@@ -475,52 +431,60 @@ async def run_tests(api_key: str, model: str) -> list[TestResult]:
                 if not has_headline: missing.append("headline")
                 if not has_bullets:  missing.append("bullets")
                 if not has_sources:  missing.append("sources")
-                results.append(TestResult(
-                    "X intel feed",
-                    FAIL,
-                    f"Missing: {', '.join(missing)}",
-                    x_text,
-                ))
+                results.append(TestResult("Intel feed present", FAIL, f"Missing: {', '.join(missing)}", x_text))
                 print("FAIL")
-        except Exception as e:
-            results.append(TestResult("X intel feed", FAIL, str(e)))
+        else:
+            results.append(TestResult(
+                "Intel feed present", FAIL,
+                f"Delimiter '{_INTEL_DELIMITER}' not found — model did not split sections",
+            ))
             print("FAIL")
 
         # ------------------------------------------------------------------
-        # Test 8 — Combined article (news + X intel in parallel)
+        # Test 7 — Rumor labeling
         # ------------------------------------------------------------------
-        print("  [8/8] Combined article (parallel calls)...", end=" ", flush=True)
+        print("  [7/8] Rumor labeling...", end=" ", flush=True)
         try:
-            news_p = build_prompt(DEFAULT_TOPIC, DEFAULT_ARTICLE_LENGTH)
-            x_p    = build_x_prompt(DEFAULT_X_HANDLES, DEFAULT_X_SECTION_LENGTH)
-            async def _x_call():
-                try:
-                    return await call_grok(session, api_key, LIVE_SEARCH_MODEL, x_p, tools=x_search_tools)
-                except Exception:
-                    return await call_grok(session, api_key, model, x_p)
-
-            news_t, x_t = await asyncio.gather(
-                call_grok(session, api_key, model, news_p),
-                _x_call(),
-            )
-            now_local = datetime.now().astimezone()
-            tz_abbr = now_local.strftime("%Z") or "local"
-            next_local = now_local + timedelta(hours=1)
-            combined = (
-                news_t
-                + f"\n\n---\n\n{x_t}"
-                + f"\n\n---\n*Fetched: {fmt_time_12h(now_local)} {tz_abbr} · "
-                f"Next update: {fmt_hhmm_12h(next_local)} {tz_abbr}*"
-            )
-            results.append(TestResult(
-                "Combined article",
-                PASS,
-                f"Total {len(combined)} chars (news {len(news_t)} + intel {len(x_t)})",
-                combined,
-            ))
-            print(f"PASS ({len(combined)} chars total)")
+            rumor_article = await call_grok(session, api_key, LIVE_SEARCH_MODEL, RUMOR_TEST_PROMPT)
+            if "Unconfirmed:" in rumor_article:
+                results.append(TestResult(
+                    "Rumor labeling", PASS,
+                    '"Unconfirmed:" label present',
+                    rumor_article,
+                ))
+                print("PASS")
+            else:
+                results.append(TestResult(
+                    "Rumor labeling", FAIL,
+                    '"Unconfirmed:" label NOT found',
+                    rumor_article,
+                ))
+                print("FAIL")
         except Exception as e:
-            results.append(TestResult("Combined article", FAIL, str(e)))
+            results.append(TestResult("Rumor labeling", FAIL, str(e)))
+            print("FAIL")
+
+        # ------------------------------------------------------------------
+        # Test 8 — Custom length (news-only, no X intel)
+        # ------------------------------------------------------------------
+        print("  [8/8] Custom length (news-only, 1000 chars)...", end=" ", flush=True)
+        try:
+            prompt = build_news_only_prompt(DEFAULT_TOPIC, 1000)
+            custom_article = await call_grok(
+                session, api_key, LIVE_SEARCH_MODEL, prompt,
+                tools=[{"type": "web_search"}],
+            )
+            lo = 500
+            actual = len(custom_article)
+            status = PASS if actual >= lo else FAIL
+            results.append(TestResult(
+                "Custom length (news-only)", status,
+                f"{actual} chars (target 1000, min {lo})",
+                custom_article,
+            ))
+            print(f"{status} ({actual} chars)")
+        except Exception as e:
+            results.append(TestResult("Custom length (news-only)", FAIL, str(e)))
             print("FAIL")
 
     return results
@@ -553,17 +517,16 @@ async def main() -> int:
     api_key = os.environ.get("GROK_API_KEY", "").strip()
     if not api_key:
         print("ERROR: Set the GROK_API_KEY environment variable before running.")
-        print("  Example: GROK_API_KEY=xai-... python test_local.py")
+        print("  Example: GROK_API_KEY=xai-... python3 test_local.py")
         return 1
 
-    model = os.environ.get("GROK_MODEL", DEFAULT_MODEL).strip()
     output_path = os.path.join(os.path.dirname(__file__), "test_output.md")
 
     print(f"\nIsrael News — End-to-End Tests")
-    print(f"  Model : {model}")
+    print(f"  Model : {LIVE_SEARCH_MODEL} (with web_search tools)")
     print(f"  Output: {output_path}\n")
 
-    results = await run_tests(api_key, model)
+    results = await run_tests(api_key)
 
     write_output(results, output_path)
 

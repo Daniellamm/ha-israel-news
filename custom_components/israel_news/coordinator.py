@@ -1,7 +1,6 @@
 """Coordinator for the Israel News integration — fetches news via the xAI Grok API."""
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
@@ -16,8 +15,6 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import (
     CONF_GROK_API_KEY,
-    CONF_GROK_MODEL,
-    GROK_LIVE_SEARCH_MODEL,
     DATA_ARTICLE,
     DATA_LAST_ERROR,
     DATA_LAST_UPDATED,
@@ -27,13 +24,13 @@ from .const import (
     DATA_TOPIC,
     DATA_X_INTEL,
     DEFAULT_ARTICLE_LENGTH,
-    DEFAULT_MODEL,
     DEFAULT_TOPIC,
     DEFAULT_UPDATE_INTERVAL_HOURS,
     DEFAULT_X_HANDLES,
     DEFAULT_X_SECTION_LENGTH,
     DOMAIN,
     GROK_API_URL,
+    GROK_LIVE_SEARCH_MODEL,
     OPT_ARTICLE_LENGTH,
     OPT_NEWS_TOPIC,
     OPT_UPDATE_INTERVAL_HOURS,
@@ -51,72 +48,101 @@ _LOGGER = logging.getLogger(__name__)
 # Prompt templates
 # ---------------------------------------------------------------------------
 
-NEWS_PROMPT_TEMPLATE = """\
-You are a real-time news monitor for people who closely follow news about {topic}.
+# Delimiter used to split the combined response into news + intel sections.
+_INTEL_DELIMITER = "---INTEL_FEED---"
 
-Search separately for each of the following topics and include ALL of them that have \
-news in the past 24 hours. Do NOT skip any topic just because it feels ongoing:
+COMBINED_PROMPT_TEMPLATE = """\
+You are a real-time news and intelligence monitor for people who closely follow {topic}.
 
-1. **IRAN** — Critical, always cover. Search specifically for: Iran nuclear program \
-   updates, Iran-Israel direct strikes or threats, Iran ballistic missiles, Iran drone \
-   attacks, IRGC activity, Iranian proxy activity (Hezbollah, Houthis, Iraqi militias), \
-   Iranian leadership statements about Israel or the US. Iran always has news — find it.
-2. **US / IRAN** — Search specifically for: US-Iran nuclear negotiations, US sanctions \
-   on Iran, Trump administration Iran policy, US military posture toward Iran, US strikes \
-   on Iranian proxies, any US-Iran back-channel diplomacy or threats. This is a major \
-   ongoing story — always search for it separately.
+Your response MUST contain exactly two sections separated by a line containing only:
+{delimiter}
+
+=== SECTION 1: NEWS ARTICLE (approx {news_length} characters) ===
+
+Search the web for each topic below and include ALL that have news in the past 24 hours. \
+Do NOT skip any topic just because it feels ongoing:
+
+1. **IRAN** — Critical, always cover: nuclear program, Iran-Israel strikes/threats, \
+ballistic missiles, drone attacks, IRGC activity, proxy activity (Hezbollah, Houthis, \
+Iraqi militias), Iranian leadership statements on Israel or the US.
+2. **US / IRAN** — US-Iran nuclear negotiations, US sanctions on Iran, Trump admin Iran \
+policy, US military posture, US strikes on Iranian proxies, back-channel diplomacy.
 3. **Gaza / Hamas** — airstrikes, ground operations, ceasefire talks, hostages, \
-   humanitarian situation
-4. **Lebanon / Hezbollah** — cross-border fire, IDF operations, diplomatic efforts
-5. **West Bank** — IDF raids, settler activity, Palestinian Authority
+humanitarian situation.
+4. **Lebanon / Hezbollah** — cross-border fire, IDF operations, diplomatic efforts.
+5. **West Bank** — IDF raids, settler activity, Palestinian Authority.
 6. **Israel domestic / diplomatic** — government decisions, US-Israel relations, \
-   normalization talks
+normalization talks.
 
-Structure the article as:
+Structure as:
 - PRIORITY: anything breaking in the last 2–4 hours (most urgent first)
-- CONTEXT: significant events from the past 12–24 hours a reader needs to know
+- CONTEXT: significant events from the past 12–24 hours
 
-Only include stories with HIGH confidence of accuracy — reported by reputable sources (e.g. \
-Reuters, AP, BBC, Times of Israel, Haaretz, Ynet, i24 News, Jerusalem Post, Axios, Al-Monitor). \
-If a story is unconfirmed or only a rumor, label it clearly with "Unconfirmed:" \
-at the start of that sentence.
+Only include HIGH-confidence stories from reputable sources (Reuters, AP, BBC, Times of \
+Israel, Haaretz, Ynet, i24 News, Jerusalem Post, Axios, Al-Monitor). Label rumors with \
+"Unconfirmed:" at the start of that sentence.
+
+Format:
+- Bold headline: **{topic} — Breaking {time}**
+- Lead with the most urgent story, then the broader 24-hour picture
+- Factual, concise — no editorial opinion
+- End with *Sources: Reuters, Times of Israel, …*
+
+{delimiter}
+
+=== SECTION 2: X INTEL FEED (approx {x_length} characters) ===
+
+Search X (Twitter) for the most recent posts from: {handles_at}
+
+Prioritize posts from the last 1–2 hours, then up to 24 hours. Cover ANY topic they \
+posted — Israel, Iran, Lebanon, Gaza, Syria, Jordan, Iraq, Saudi Arabia, Yemen/Houthis, \
+regional geopolitics, military movements, diplomacy. Focus on unique on-the-ground \
+intel not in mainstream media. Note speculation/opinion as such. Skip plain retweets.
+
+Current local time: {local_time}. Convert all tweet times to this timezone, 12-hour format.
+
+Format:
+- Bold headline: **🔍 Intel Feed** — {handles_at}
+- 5–8 bullets, each with: intel item, source handle, tweet time \
+e.g. "- IDF convoy spotted near Metula (@Osint613, 9:42 AM)"
+- End with *X Sources: {handles_at}*
+
+Write Section 1, then {delimiter} on its own line, then Section 2. Nothing else."""
+
+NEWS_ONLY_PROMPT_TEMPLATE = """\
+You are a real-time news monitor for people who closely follow {topic}.
+
+Search the web for each topic below and include ALL that have news in the past 24 hours. \
+Do NOT skip any topic just because it feels ongoing:
+
+1. **IRAN** — Critical, always cover: nuclear program, Iran-Israel strikes/threats, \
+ballistic missiles, drone attacks, IRGC activity, proxy activity (Hezbollah, Houthis, \
+Iraqi militias), Iranian leadership statements on Israel or the US.
+2. **US / IRAN** — US-Iran nuclear negotiations, US sanctions on Iran, Trump admin Iran \
+policy, US military posture, US strikes on Iranian proxies, back-channel diplomacy.
+3. **Gaza / Hamas** — airstrikes, ground operations, ceasefire talks, hostages, \
+humanitarian situation.
+4. **Lebanon / Hezbollah** — cross-border fire, IDF operations, diplomatic efforts.
+5. **West Bank** — IDF raids, settler activity, Palestinian Authority.
+6. **Israel domestic / diplomatic** — government decisions, US-Israel relations, \
+normalization talks.
+
+Structure as:
+- PRIORITY: anything breaking in the last 2–4 hours (most urgent first)
+- CONTEXT: significant events from the past 12–24 hours
+
+Only include HIGH-confidence stories from reputable sources (Reuters, AP, BBC, Times of \
+Israel, Haaretz, Ynet, i24 News, Jerusalem Post, Axios, Al-Monitor). Label rumors with \
+"Unconfirmed:" at the start of that sentence.
 
 Write a single news article in plain markdown, approximately {length} characters long.
-Requirements:
-- Start with a bold headline: **{topic} — Breaking {time}**
-- Lead with the most urgent/recent story, then cover the broader 24-hour picture
-- Be factual and concise — no editorial opinion, no unnecessary background history
-- End with a *Sources:* line listing the news outlets cited \
-(e.g. *Sources: Reuters, Times of Israel, Ynet*)
-- Do NOT include any preamble, explanation, or text outside of the article itself
+- Bold headline: **{topic} — Breaking {time}**
+- Lead with the most urgent story, then the broader 24-hour picture
+- Factual, concise — no editorial opinion
+- End with *Sources: Reuters, Times of Israel, …*
+- No preamble or explanation
 
 Write only the article now."""
-
-X_INTEL_PROMPT_TEMPLATE = """\
-Search X (Twitter) right now for the most recent posts from these accounts: {handles_at}
-
-Fetch as many recent posts as possible — prioritize posts from the last 1–2 hours, \
-then go back up to 24 hours if needed. Cover ANYTHING they have posted — Israel, Iran, \
-Lebanon, Gaza, Syria, Jordan, Iraq, Saudi Arabia, Yemen/Houthis, regional geopolitics, \
-military movements, diplomacy — any region or topic, no restrictions. \
-Focus on unique on-the-ground observations and intel not already widely covered in \
-mainstream media. If a post is speculation or opinion, note it as such. \
-Skip plain retweets of mainstream news articles.
-
-The current local time where this is being read is {local_time}. \
-Convert all tweet times to this local timezone and use 12-hour format (e.g. 9:42 AM).
-
-Write a plain markdown summary approximately {length} characters long.
-Requirements:
-- Start with a bold headline: **🔍 Intel Feed** — {handles_at}
-- Bullet-point format — aim for 5–8 bullets covering the most recent posts
-- Each bullet must include: the intel item, the source handle, and the tweet time \
-  e.g. "- IDF convoy spotted near Metula (@Osint613, 9:42 AM)"
-- Be concise and factual
-- End with *X Sources: {handles_at}*
-- Do NOT include any preamble, explanation, or text outside of the summary itself
-
-Write only the summary now."""
 
 
 def _fmt_time_12h(dt: datetime) -> str:
@@ -129,27 +155,42 @@ def _fmt_hhmm_12h(dt: datetime) -> str:
     return dt.strftime("%-I:%M %p")
 
 
-def _build_news_prompt(topic: str, length: int, now_local: datetime) -> str:
-    return NEWS_PROMPT_TEMPLATE.format(
+def _build_combined_prompt(
+    topic: str, news_length: int, handles: list[str],
+    x_length: int, now_local: datetime,
+) -> str:
+    handles_at = ", ".join(f"@{h.lstrip('@')}" for h in handles)
+    tz_name = now_local.strftime("%Z") or "local"
+    return COMBINED_PROMPT_TEMPLATE.format(
+        topic=topic,
+        news_length=news_length,
+        x_length=x_length,
+        handles_at=handles_at,
+        time=_fmt_time_12h(now_local),
+        local_time=f"{_fmt_time_12h(now_local)} {tz_name}",
+        delimiter=_INTEL_DELIMITER,
+    )
+
+
+def _build_news_only_prompt(topic: str, length: int, now_local: datetime) -> str:
+    return NEWS_ONLY_PROMPT_TEMPLATE.format(
         topic=topic,
         length=length,
         time=_fmt_time_12h(now_local),
     )
 
 
-def _build_x_prompt(handles: list[str], length: int, now_local: datetime) -> str:
-    handles_at = ", ".join(f"@{h.lstrip('@')}" for h in handles)
-    tz_name = now_local.strftime("%Z") or "local"
-    return X_INTEL_PROMPT_TEMPLATE.format(
-        handles_at=handles_at,
-        length=length,
-        local_time=f"{_fmt_time_12h(now_local)} {tz_name}",
-    )
-
-
 def _parse_handles(raw: str) -> list[str]:
     """Split a comma-separated handles string, strip @, remove blanks."""
     return [h.strip().lstrip("@") for h in raw.split(",") if h.strip()]
+
+
+def _split_combined_response(text: str) -> tuple[str, str]:
+    """Split a combined response into (news_text, x_intel_text)."""
+    if _INTEL_DELIMITER in text:
+        news, intel = text.split(_INTEL_DELIMITER, 1)
+        return news.strip(), intel.strip()
+    return text.strip(), ""
 
 
 def _extract_sources(article: str) -> list[str]:
@@ -262,9 +303,8 @@ class IsraelNewsCoordinator(DataUpdateCoordinator):
         }
 
     async def _async_update_data(self) -> dict[str, Any]:
-        """Fetch latest news + X intel from Grok — called by the coordinator."""
+        """Fetch latest news + X intel from Grok in a single API call."""
         api_key: str = self.entry.data[CONF_GROK_API_KEY]
-        model: str = self.entry.data.get(CONF_GROK_MODEL, DEFAULT_MODEL)
         topic: str = self.entry.options.get(OPT_NEWS_TOPIC, DEFAULT_TOPIC)
         length: int = int(
             self.entry.options.get(OPT_ARTICLE_LENGTH, DEFAULT_ARTICLE_LENGTH)
@@ -280,7 +320,7 @@ class IsraelNewsCoordinator(DataUpdateCoordinator):
 
         _LOGGER.debug(
             "Fetching %s news from Grok (model=%s, length=%d, x_handles=%s)",
-            topic, model, length, handles,
+            topic, GROK_LIVE_SEARCH_MODEL, length, handles,
         )
 
         self.data = {**self.data, DATA_STATUS: STATUS_PROCESSING, DATA_TOPIC: topic}
@@ -291,44 +331,32 @@ class IsraelNewsCoordinator(DataUpdateCoordinator):
         now_local = dt_util.now()
         session = async_get_clientsession(self.hass)
 
-        news_prompt = _build_news_prompt(topic, length, now_local)
-        x_prompt = _build_x_prompt(handles, x_length, now_local) if handles else None
+        # Build prompt — combined (news + X intel) or news-only
+        if handles:
+            prompt = _build_combined_prompt(
+                topic, length, handles, x_length, now_local,
+            )
+        else:
+            prompt = _build_news_only_prompt(topic, length, now_local)
 
-        # Live X search tool — tells Grok to search X posts directly
-        # rather than relying on training data.
-        x_search_tools = [
-            {
+        # Live search tools — web_search for news, X sources for intel.
+        # Requires grok-4 family (GROK_LIVE_SEARCH_MODEL).
+        search_tools: list[dict[str, Any]] = [{"type": "web_search"}]
+        if handles:
+            search_tools.append({
                 "type": "web_search",
                 "search_parameters": {
                     "sources": [
-                        {
-                            "type": "x",
-                            "x_handles": handles,
-                        }
+                        {"type": "x", "x_handles": handles}
                     ],
                     "count": 30,
                 },
-            }
-        ] if handles else None
-
-        # Fire both API calls in parallel — X intel uses grok-4 for live search tools
-        async def _fetch_x_intel() -> str:
-            if not x_prompt:
-                return ""
-            try:
-                return await call_grok_api(
-                    session, api_key, model, x_prompt, tools=x_search_tools
-                )
-            except GrokApiError as err:
-                _LOGGER.warning(
-                    "Live X search failed (%s), falling back without tools", err
-                )
-                return await call_grok_api(session, api_key, model, x_prompt)
+            })
 
         try:
-            news_text, x_text = await asyncio.gather(
-                call_grok_api(session, api_key, model, news_prompt),
-                _fetch_x_intel(),
+            raw_text = await call_grok_api(
+                session, api_key, GROK_LIVE_SEARCH_MODEL, prompt,
+                tools=search_tools,
             )
         except GrokAuthError as err:
             _LOGGER.error("Grok authentication failed: %s", err)
@@ -337,6 +365,7 @@ class IsraelNewsCoordinator(DataUpdateCoordinator):
             _LOGGER.warning("Grok API error: %s", err)
             return {**self.data, DATA_STATUS: STATUS_ERROR, DATA_LAST_ERROR: str(err)}
 
+        news_text, x_text = _split_combined_response(raw_text)
         sources = _extract_sources(news_text)
         next_local = now_local + timedelta(hours=interval_hours)
         tz_abbr = now_local.strftime("%Z") or "local"
