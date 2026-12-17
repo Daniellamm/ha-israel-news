@@ -23,3 +23,7 @@ Existing Grok entries stay in their original mode until changed. For entries tha
 ## Tests
 
 Run `python3 -B -m unittest discover -s tests` with Python 3.11+ and `node --check custom_components/israel_news/daily-brief.js`. These checks require no keys or network access.
+
+## License
+
+The integration code is available under the [MIT License](LICENSE). News articles, publisher images and other third-party content remain subject to their respective terms.
