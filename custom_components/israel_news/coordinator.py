@@ -1,7 +1,6 @@
-"""Coordinator for the Israel News integration — fetches news via the xAI Grok API."""
+"""Coordinator for public Daily Brief and legacy Grok feeds."""
 from __future__ import annotations
 
-import json
 import logging
 import re
 from datetime import datetime, timedelta
@@ -13,7 +12,9 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
+from .daily import DailyBrief, PERIOD, PublicReader
 from .const import (
+    uses_brief,
     CONF_GROK_API_KEY,
     DATA_ARTICLE,
     DATA_LAST_ERROR,
@@ -198,17 +199,12 @@ async def call_grok_api(
             if resp.status == 401:
                 raise GrokAuthError("Invalid or unauthorised Grok API key (HTTP 401)")
             if resp.status == 403:
-                text = await resp.text()
-                raise GrokNoCreditsError(
-                    f"Account has no credits or licenses. "
-                    f"Purchase credits at https://console.x.ai/ — {text[:200]}"
-                )
+                raise GrokNoCreditsError("Grok request declined (HTTP 403).")
             if resp.status != 200:
-                text = await resp.text()
-                raise GrokApiError(f"Grok API returned HTTP {resp.status}: {text[:200]}")
+                raise GrokApiError(f"Grok API returned HTTP {resp.status}")
             data: dict[str, Any] = await resp.json(content_type=None)
     except (aiohttp.ClientError, TimeoutError) as err:
-        raise GrokApiError(f"Network error reaching Grok API: {err}") from err
+        raise GrokApiError("Network error reaching Grok API") from err
 
     try:
         output = data.get("output") or []
@@ -219,9 +215,7 @@ async def call_grok_api(
                         return block["text"]
         if "text" in data:
             return data["text"]
-        raise GrokApiError(
-            f"Unexpected Grok API response structure: {json.dumps(data)[:300]}"
-        )
+        raise GrokApiError("Unexpected Grok API response structure")
     except (KeyError, IndexError, TypeError) as err:
         raise GrokApiError(f"Could not parse Grok API response: {err}") from err
 
@@ -235,6 +229,7 @@ class IsraelNewsCoordinator(DataUpdateCoordinator):
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.entry = entry
+        self.brief = DailyBrief() if uses_brief(entry.data) else None
         interval_hours = entry.options.get(
             OPT_UPDATE_INTERVAL_HOURS, DEFAULT_UPDATE_INTERVAL_HOURS
         )
@@ -242,7 +237,8 @@ class IsraelNewsCoordinator(DataUpdateCoordinator):
             hass,
             _LOGGER,
             name=DOMAIN,
-            update_interval=timedelta(hours=interval_hours),
+            config_entry=entry,
+            update_interval=PERIOD if self.brief else timedelta(hours=interval_hours),
         )
 
         self.data: dict[str, Any] = {
@@ -257,7 +253,14 @@ class IsraelNewsCoordinator(DataUpdateCoordinator):
         }
 
     async def _async_update_data(self) -> dict[str, Any]:
-        """Fetch latest news + X intel from Grok in a single API call."""
+        """Keep all credential access on the separate legacy path."""
+        if self.brief:
+            from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+            reader = PublicReader(async_get_clientsession(self.hass))
+            return await self.brief.update(reader, datetime.now().astimezone())
+        if uses_brief(self.entry.data):
+            return self.data
         api_key: str = self.entry.data[CONF_GROK_API_KEY]
         topic: str = self.entry.options.get(OPT_NEWS_TOPIC, DEFAULT_TOPIC)
         length: int = int(

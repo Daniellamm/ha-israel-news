@@ -51,7 +51,7 @@ class IsraelNewsSensor(CoordinatorEntity, SensorEntity):
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
             name=NAME,
-            manufacturer="xAI / Grok",
+            manufacturer="Israel News",
             model="Israel News Feed",
         )
 
@@ -67,6 +67,8 @@ class IsraelNewsSensor(CoordinatorEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Expose the full article and metadata for dashboard cards."""
+        if self.coordinator.brief:
+            return dict(self._data)
         return {
             "article": self._data.get(DATA_ARTICLE, ""),
             "sources": self._data.get(DATA_SOURCES, []),

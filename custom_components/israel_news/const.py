@@ -54,3 +54,11 @@ STATUS_IDLE = "idle"
 
 # Platforms
 PLATFORMS = ["sensor"]
+
+CONF_DAILY = "daily_brief"
+CONF_FORGET = "forget_grok_key"
+
+
+def uses_brief(data):
+    """Never request Grok without a key. Keep legacy entries opt-in to the switch."""
+    return bool(data.get(CONF_DAILY)) or not data.get(CONF_GROK_API_KEY)

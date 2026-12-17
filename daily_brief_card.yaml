@@ -1,0 +1,6 @@
+type: custom:daily-brief-card
+entity: sensor.israel_news_news_article
+height: 270
+grid_options:
+  columns: full
+  rows: auto
